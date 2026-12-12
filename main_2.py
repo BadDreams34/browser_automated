@@ -322,6 +322,31 @@ def navigate_url(url,page):
                 print(f"Network error occurred. Retrying...")
                 time.sleep(2)
 
+def filter_elements(page_content):
+    '''Remove fields from page content with Null values'''
+    filtered = []
+    for element in page_content:
+        element_attributes = {'id': element['id'], 'tag': element['tag']}
+        for key in ['role', 'type', 'name', 'placeholder', 'href']:
+            if element.get(key):
+                element_attributes[key] = element[key]
+
+        if element.get('disabled'):
+            element_attributes['disabled'] = True
+        
+        for key in ['checked', 'expanded', 'selected']:
+            if element.get(key) is not None:
+                element_attributes[key] = element[key]
+        if element.get('contenteditable'):
+            element_attributes['contenteditable'] = element['contenteditable']
+        if element.get('parent_text'):
+            element_attributes['parent_text'] = element['parent_text']
+        if element.get('parent_interactive_id') is not None:
+            element_attributes['parent_interactive_id'] = element['parent_interactive_id']
+        filtered.append(element_attributes)
+    return filtered
+        
+        
 def extract_elements(page):
     '''extracts interactable elements from the page to be used in the script'''
     script = """
@@ -511,10 +536,8 @@ def extract_elements(page):
                 name: getAccessibleName(el),
 
                 placeholder: el.getAttribute('placeholder'),
-                name_attribute: el.getAttribute('name'),
                 href: el.tagName === 'A' ? el.href : null,
 
-                section: getSection(el),
                 parent_text: parentText,
 
                 disabled,
@@ -560,7 +583,7 @@ def extract_elements(page):
         return results;
     }
     """
-    return page.evaluate(script)
+    return filter_elements(page.evaluate(script))
 
 execution_subtask_cnt = 0
 error = ''
@@ -787,11 +810,13 @@ with sync_playwright() as p:
                         print(f"ERROR IN NEXT SUBTASK ACTION #DEBUG {error}")
                 else:
                         if use_local_llm:
-                            res = client.chat(model=MODEL, messages=[
+                            message = [
                                     {'role': 'system', 'content' : CREATE_NEXT_ACTION},
                                     {'role': 'user', 'content': f"current_web_page_url : {curr_page_url}, \n page_content : {page_content} \n sub_task :{subtask.description} \n  previously_execute_subtask : {subtask.previously_executed_task} \n {vars(subtask)} \n executed_actions : {subtask.executed_tasks}"}
-                            ],
-                            format = NextAction.model_json_schema())
+                            ]
+                            with open('input.txt', 'a') as f:
+                                f.write(f"this...\n\n\n{message}")
+                            res = client.chat(model=MODEL, messages= message,format = NextAction.model_json_schema())
                             raw_response = res['message']['content']
                             print(raw_response)
                             

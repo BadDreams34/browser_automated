@@ -125,9 +125,7 @@ The object must contain:
 - dependent_tab: A int value of existing browser tab ID required to execute this subtask. it should -1 if the task doesn't require any other tab.
 
 Do not invent tab IDs. Use -1 if no existing tab is required.
-
 Return only the JSON object. No Markdown, code fences, or additional text.
-
 '''
 
 
