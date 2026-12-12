@@ -812,7 +812,11 @@ with sync_playwright() as p:
                         if use_local_llm:
                             message = [
                                     {'role': 'system', 'content' : CREATE_NEXT_ACTION},
-                                    {'role': 'user', 'content': f"current_web_page_url : {curr_page_url}, \n page_content : {page_content} \n sub_task :{subtask.description} \n  previously_execute_subtask : {subtask.previously_executed_task} \n {vars(subtask)} \n executed_actions : {subtask.executed_tasks}"}
+                                    {'role': 'user', 'content': f"current_web_page_url : {curr_page_url}, \n page_content : {page_content} \n sub_task :{subtask.description} \n recently_executed_actions : {subtask.executed_tasks} currently_opened_tab_ids with urls currently opeend : {current_browser_state(browser_window)}"}
+                            ]
+                            message_2 = [
+                                    {'role': 'system', 'content' : CREATE_NEXT_ACTION},
+                                    {'role': 'user', 'content': f"curr_page visual text content : {extract_visible_text(curr_subtask_page)} current_web_page_url : {curr_page_url}, \n page_content : {page_content} \n sub_task :{subtask.description} \n recently_executed_actions : {subtask.executed_tasks} currently_opened_tab_ids with urls currently opeend : {current_browser_state(browser_window)}"}
                             ]
                             with open('input.txt', 'a') as f:
                                 f.write(f"this...\n\n\n{message}")
@@ -823,7 +827,7 @@ with sync_playwright() as p:
                         else:
                             messages=[
                                     {'role': 'system', 'content' : CREATE_NEXT_ACTION},
-                                    {'role': 'user', 'content': f"current_web_page_url : {curr_page_url}, \n page_content : {page_content} \n sub_task :{subtask.description} \n  previously_execute_subtask : {subtask.previously_executed_task} \n {vars(subtask)} \n executed_actions : {subtask.executed_tasks} currently_opened_tab_ids with urls currently opeend : {current_browser_state(browser_window)}"},
+                                    {'role': 'user', 'content': f"current_web_page_url : {curr_page_url}, sub_task :{subtask.description} \n endgoal : {subtask.endgoal} \n page_content : {page_content} \n   previously_execute_subtask : {subtask.previously_executed_task} \n {vars(subtask)} \n executed_actions : {subtask.executed_tasks} currently_opened_tab_ids with urls currently opeend : {current_browser_state(browser_window)}"},
                                     {'role': 'user', 'content': f"OUTPUT FORMAT : {NextAction.model_json_schema()}"},
                                     {'role':'user', 'content': f"curr_page visual text content : {extract_visible_text(curr_subtask_page)}, main_user query : {main_task.query}\n currently_opened_tab_ids with urls currently opeend : {current_browser_state(browser_window)}"}
                             ]
