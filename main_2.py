@@ -129,8 +129,8 @@ def ask_chatgpt(message):
 client = Client(
     host='http://localhost:11434',
 )
-#MODEL = 'qwen3.5:4b' # download a model in ollama and provide the name of the model here 
-MODEL = 'gemma4:e4b'
+MODEL = 'qwen3.5:4b' # download a model in ollama and provide the name of the model here 
+#MODEL = 'gemma4:e4b'
 
 curr_page_url = '' # variable holding the url of the current tab
 
@@ -637,7 +637,7 @@ with sync_playwright() as p:
                         {'role':'user', 'content': f"curr_page visual text content : {extract_visible_text(curr_subtask_page)} \n currently_opened_tab_ids with urls currently opeend : {current_browser_state(browser_window)}"}
                 ]
                 if use_local_llm:
-                    res = client.chat(model=MODEL, messages=messages)
+                    res = client.chat(model=MODEL, messages=messages, format=Subtask)
                     raw_response = res['message']['content']
                     print(raw_response)
                 else:
@@ -818,8 +818,8 @@ with sync_playwright() as p:
                                     {'role': 'system', 'content' : CREATE_NEXT_ACTION},
                                     {'role': 'user', 'content': f"curr_page visual text content : {extract_visible_text(curr_subtask_page)} current_web_page_url : {curr_page_url}, \n page_content : {page_content} \n sub_task :{subtask.description} \n recently_executed_actions : {subtask.executed_tasks} currently_opened_tab_ids with urls currently opeend : {current_browser_state(browser_window)}"}
                             ]
-                            with open('input.txt', 'a') as f:
-                                f.write(f"this...\n\n\n{message}")
+                            with open('input.txt', 'a', encoding='utf-8') as f:
+                                f.write(f"\n\n\n{message}")
                             res = client.chat(model=MODEL, messages= message,format = NextAction.model_json_schema())
                             raw_response = res['message']['content']
                             print(raw_response)
@@ -845,10 +845,10 @@ with sync_playwright() as p:
                         continue
                 print(next_action)
 
-                # automation using playwright
+                
                 if next_action.action == "switch":
                     curr_subtask_page = browser_window.switch_tab(int(next_action.text))
-                    subtask.previously_executed_task = f"Sucessfully switched to the tab with id {next_action.text}"
+                    subtask.previously_executed_task = 
                     subtask.executed_tasks.append(subtask.previously_executed_task)
                 if next_action.action == "locate":
                         curr_subtask_page = browser_window.create_new_tab()
