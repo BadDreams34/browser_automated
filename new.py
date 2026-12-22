@@ -9,18 +9,16 @@ import time
 from prompts import SUBTASK_OUTPUT_FEEDER,CHECK_SUBTASK, SUBTASK_COMPLETION_DECIDER, CREATE_SUBTASK_PROMPT, CREATE_INITIAL_SUBTASK, CREATE_NEXT_ACTION, TASK_COMPLETEION_DECIDER, CREATE_NEXT_ACTION_ERROR
 from collections import Counter
 from snapshot import snapshot_page, diff_snapshots
-
-
 query = input("What should i do > ")
 
 client = Client(
     host='http://localhost:11434',
 )
+
 MODEL = 'llama3.1:8b' # download a model in ollama and provide the name of the model here 
 curr_page_url = ''
 
 # complete task state management
-
 # BROWSER TABS MANAGEMENT
 class Tab:
     def __init__(self, id,page):
@@ -108,7 +106,7 @@ class Task:
             }
             if i == last_idx and subtask.status == "error_encountered":
                 entry["last_page_changes"] = subtask.last_page_changes
-                entry["error_encountered"] = subtask.error_occured
+                entry["error_message"] = subtask.error_occured
             subtasks[subtask.subtask_id] = entry
         return {
             "query": self.query,
@@ -119,7 +117,7 @@ class Task:
 class Subtask:
     '''Class holding metadata about each subtask required during the execution'''
     _counter = 1
-    def __init__(self, endgoal, description, dependent_tab = -1, output = None, status = "running", error = '') -> None:
+    def __init__(self,  description,endgoal, dependent_tab = -1, output = None, status = "running", error = '') -> None:
         self.subtask_id = Subtask._counter
         Subtask._counter += 1
         self.description = description
@@ -133,12 +131,12 @@ class Subtask:
         self.error_occured = error
 
 class Subtask_think(BaseModel):
-    possible_actions: list[str] = Field(
-        description=(
-            "Short list of valid single-phase actions you could take right now "
-            "it can be one of Fill ,switch, click ,locate only"
-        )
-    )
+    # possible_actions: list[str] = Field(
+    #     description=(
+    #         "short list of valid single phase actions you could take right now"
+    #         "it can be of Fill switch click locate only"
+    #     )
+    # )
     reasoning: str = Field(
         description=(
             "Compare the options above, rule out premature or unrequested ones, "
@@ -176,7 +174,7 @@ class Decision_format(BaseModel):
             "reading, selecting, or extracting the target item."
         )
     )
-
+    
     decision: bool = Field(
         description=(
             "Decide strictly from `evidence` and `reason` above. Return true ONLY when "
@@ -585,13 +583,11 @@ with sync_playwright() as p:
 
         intermediate_subtask = client.chat(model=MODEL, messages=[
                 {'role':'system', 'content': CREATE_SUBTASK_PROMPT},
-                {'role':'user', 'content': f"curr_url : {curr_page_url}"},
-                {'role':'user', 'content': f"task_status : {main_task.task_status}, current_page_contents : {page_content} "},
-                {'role':'user', 'content': f"curr_page visual text content : {visible_text} \n currently_opened_tab_ids with urls currently opeend : {current_browser_state(browser_window)}"}
+                {'role':'user', 'content': f"curr_url : {curr_page_url} task_status : {main_task.task_status} curr_page visual text content : {visible_text} \n currently_opened_tab_ids with urls currently opeend : {current_browser_state(browser_window)}"},
         ], format= Subtask_think.model_json_schema(),options={"temperature": 0})['message']['content']
         
         curr_subtask = Subtask_think.model_validate_json(intermediate_subtask)
-        curr_subtask = Subtask(curr_subtask.endgoal, curr_subtask.description, dependent_tab=curr_subtask.dependent_tab)
+        curr_subtask = Subtask(curr_subtask.description, curr_subtask.endgoal, dependent_tab=curr_subtask.dependent_tab)
         print(f"INTERMEDIATE SUBTASK : {intermediate_subtask}")
         has_valid_tab = any(
             t.tab_id == curr_subtask.dependent_tab for t in browser_window.opened_tabs
@@ -601,7 +597,7 @@ with sync_playwright() as p:
         else:
             curr_subtask_page = browser_window.get_or_create_blank_tab()
     
-        while curr_subtask.status == "running":
+        while curr_subtask.status == "running" or curr_subtask.status == "error_encountered":
             curr_page_url = curr_subtask_page.url
             page_content = extract_elements(curr_subtask_page)
             #next action 
@@ -669,10 +665,8 @@ with sync_playwright() as p:
             # decision of curr_subtask being completed or not 
             messages=[
                 {'role':'system', 'content':SUBTASK_COMPLETION_DECIDER},
-                {'role': 'user', 'content': f"subtask description : {curr_subtask.description}, subtask_endgoal : {curr_subtask.endgoal} main task progress : {main_task.task_status} \n"},
-                {'role':'user', 'content': f"page_changes_after_last_action: {page_changes}\n currnet page content : {page_content} curr_page visual text content : {extract_visible_text(curr_subtask_page)} \n previous five executed tasks : {curr_subtask.executed_tasks[-5:]} \n curr_url : {curr_page_url} ,\n currently_opened_tab_ids with urls currently opeend : {current_browser_state(browser_window)}"}
+                {'role': 'user', 'content': f"subtask description : {curr_subtask.description}, subtask_endgoal : {curr_subtask.endgoal} main task progress : {main_task.task_status} \n page_changes_after_last_action: {page_changes}\n curr_page visual text content : {extract_visible_text(curr_subtask_page)} \n previous five executed tasks : {curr_subtask.executed_tasks[-5:]} \n curr_url : {curr_page_url} ,\n currently_opened_tab_ids with urls currently opeend : {current_browser_state(browser_window)}"},
                 ]
-            
             subtask_decision = client.chat(model=MODEL, messages=messages, format= Decision_format.model_json_schema(),options={"temperature": 0})['message']['content']
             print(subtask_decision)
             subtask_decision = Decision_format.model_validate_json(subtask_decision)
@@ -689,6 +683,6 @@ with sync_playwright() as p:
                 output = client.chat(model=MODEL, messages=messages,options={"temperature": 0})['message']['content']
                 curr_subtask.error_occured = ''
                 curr_subtask.sub_task_execution_output = output
-            main_task.tasks.append(curr_subtask)
-#whenever something doesn't work minor tweaking it just means there is something core which is wrong
+        main_task.tasks.append(curr_subtask)
+    #whenever something doesn't work minor tweaking it just means there is something core which is wrong
     

@@ -1,0 +1,10 @@
+[0-1] RootWebArea "Spotify" focused=true
+
+--- Frame 1 (https://www.google.com/recaptcha/enterprise/anchor?ar=1&k=6LfCVLAUAAAAALFwwRnnCJ12DalriUGbj8FW_J39&co=aHR0cHM6Ly9hY2NvdW50cy5zcG90aWZ5LmNvbTo0NDM.&hl=en&v=HzvUlBBhftrPtgXS-eyBM8Au&size=invisible&anchor-ms=20000&execute-ms=30000&ovv=CADq00gF&cb=150cmpfuyw5j) ---
+RootWebArea "reCAPTCHA"
+  "protected by"
+  <a class="button" part="button" href="https://developer.mozilla.org/users/fxa/login/authenticate/?next=%2Fen-US%2Fdocs%2FWeb%2FAPI%2FElement%2FgetBoundingClientRect" aria-labelledby="label" data-variant="plain">
+          <!--?lit$109017493$--><!----><span class="icon" part="icon" aria-hidden="true"><!--?lit$109017493$--><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24"><path d="m10 17 5-5-5-5m5 5H3m12-9h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path></svg></span><!----><!---->
+    <span class="label" part="label" id="label"><!--?lit$109017493$--><slot></slot></span>
+  <!---->
+        </a>
