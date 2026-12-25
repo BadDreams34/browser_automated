@@ -1,10 +1,18 @@
 from collections import Counter
 from playwright.sync_api import Error as PlaywrightError
 
+
 def snapshot_page(page):
-    """Capture text lines, URL, visible input values, and ARIA alert/invalid signals."""
+    """Capture text lines, URL, visible input values, ARIA signals, and hard blockers."""
     if page is None or page.is_closed() or page.url in ("", "about:blank"):
-        return {"url": "", "lines": [], "values": {}, "alerts": [], "invalid": []}
+        return {
+            "url": "",
+            "lines": [],
+            "values": {},
+            "alerts": [],
+            "invalid": [],
+            "blockers": [],
+        }
 
     try:
         raw_text = page.locator("body").inner_text(timeout=5000)
@@ -20,6 +28,7 @@ def snapshot_page(page):
                 return s.display !== 'none' && s.visibility !== 'hidden' &&
                        Number(s.opacity) !== 0 && r.width > 0 && r.height > 0;
             };
+
             const alerts = Array.from(
                 document.querySelectorAll('[role="alert"], [role="status"], [aria-live="assertive"], [aria-live="polite"]')
             )
@@ -51,10 +60,61 @@ def snapshot_page(page):
                 values[`${i}:${label}`] = el.value ?? '';
             });
 
-            return { alerts: [...new Set(alerts)], invalid: [...new Set(invalid)], values };
+            const blockers = [];
+
+            // 1. CAPTCHA / Cloudflare Turnstile
+            const captchaSel = [
+                'iframe[src*="recaptcha"]',
+                'iframe[src*="hcaptcha"]',
+                'iframe[src*="turnstile"]',
+                'iframe[src*="challenges.cloudflare.com"]',
+                'iframe[src*="arkoselabs"]',
+                'iframe[title*="captcha" i]',
+                '.g-recaptcha',
+                '.h-captcha',
+                '.cf-turnstile',
+                '[data-sitekey]',
+            ].join(', ');
+            if (Array.from(document.querySelectorAll(captchaSel)).some(isVis)) {
+                blockers.push('captcha');
+            }
+
+            // 2. Bot-check / human verification text
+            const bodyLower = (document.body?.innerText || '').toLowerCase();
+            if (
+                bodyLower.includes('verify you are human') ||
+                bodyLower.includes("i'm not a robot") ||
+                bodyLower.includes('checking your browser')
+            ) {
+                blockers.push('human_verification');
+            }
+
+            // 3. Password wall
+            if (Array.from(document.querySelectorAll('input[type="password"]')).some(isVis)) {
+                blockers.push('password_input');
+            }
+
+            // 4. OTP / 2FA prompts
+            const otpRegex = /\b(otp|2fa|two[- ]factor|verification code|one[- ]time|authenticator)\b/i;
+            const hasOtpInput = Array.from(document.querySelectorAll('input')).some(el => {
+                if (!isVis(el)) return false;
+                if (el.autocomplete === 'one-time-code') return true;
+                const meta = `${el.name} ${el.id} ${el.placeholder} ${el.getAttribute('aria-label') || ''}`;
+                return otpRegex.test(meta);
+            });
+            if (hasOtpInput) {
+                blockers.push('otp_or_2fa');
+            }
+
+            return {
+                alerts: [...new Set(alerts)],
+                invalid: [...new Set(invalid)],
+                values,
+                blockers: [...new Set(blockers)],
+            };
         }""")
     except PlaywrightError:
-        signals = {"alerts": [], "invalid": [], "values": {}}
+        signals = {"alerts": [], "invalid": [], "values": {}, "blockers": []}
 
     return {
         "url": page.url,
@@ -62,7 +122,22 @@ def snapshot_page(page):
         "values": signals["values"],
         "alerts": signals["alerts"],
         "invalid": signals["invalid"],
+        "blockers": signals["blockers"],
     }
+
+
+def pause_if_blocked(page, snapshot: dict) -> dict:
+    """Pause for human takeover only when a hard blocker (CAPTCHA, 2FA, login) is visible."""
+    blockers = snapshot.get("blockers", [])
+    if not blockers:
+        return snapshot
+
+    print(f"\n[HUMAN NEEDED] Detected: {', '.join(blockers)} on {snapshot['url']}")
+    ans = input("Handle it in the browser, then press Enter to resume (or 'q' to quit): ").strip().lower()
+    if ans in ("q", "quit"):
+        raise SystemExit("Aborted by human.")
+
+    return snapshot_page(page)
 
 
 def _added_items(before_list: list[str], after_list: list[str]) -> list[str]:
