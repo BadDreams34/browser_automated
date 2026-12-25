@@ -1,4 +1,3 @@
-import sys
 from collections import Counter
 from pydantic import BaseModel, Field, ValidationError, model_validator, HttpUrl, ConfigDict, TypeAdapter
 from ollama import Client
@@ -21,7 +20,7 @@ ollama_client = Client(
     host='http://localhost:11434',
 )
 
-MODEL = 'llama3.1:8b' # download a model in ollama and provide the name of the model here
+MODEL = 'qwen3.5:9b' # download a model in ollama and provide the name of the model here
 
 #Tabs Management
 class BrowserWindow:
@@ -99,28 +98,17 @@ class FillAction(ActionBase):
         default=False,
         description="Set to true to immediately submit after typing (e.g., search bars or login forms)."
     )
+class PressEnterAction(ActionBase):
+    action: Literal["press_enter"]
 class GotoAction(ActionBase):
     action: Literal["goto"]
     url: HttpUrl = Field(
-        description="Exact HTTP/HTTPS URL to navigate to on the active tab when a different webpage is required."
-    )
-class PressEnterAction(ActionBase):
-    action: Literal["press_enter"]
-class NewTabAction(ActionBase):
-    action: Literal["new_tab"]
-    url: HttpUrl | None = Field(
-        default=None,
-        description="Optional HTTP/HTTPS URL to open in the new tab."
+        description="HTTP/HTTPS URL to open in the new tab."
     )
 class SwitchTabAction(ActionBase):
     action: Literal["switch_tab"]
     tab_id: int = Field(
         description="Exact numeric index of an already opened tab (for '*t0' use 0, for 't1' use 1)."
-    )
-class CloseTabAction(ActionBase):
-    action: Literal["close_tab"]
-    tab_id: int = Field(
-        description="Exact numeric index of an opened tab to close (for 't1' use 1)."
     )
 class DoneAction(ActionBase):
     action: Literal["done"]
@@ -133,9 +121,7 @@ NextAction: TypeAlias = Annotated[
     | FillAction
     | GotoAction
     | PressEnterAction
-    | NewTabAction
     | SwitchTabAction
-    | CloseTabAction
     | DoneAction,
     Field(discriminator="action"),
 ]
@@ -158,7 +144,7 @@ class AgentFormat(BaseModel):
 
 
 def main() -> None:
-    main_query = input("What am i supposed to do for you?")
+    main_query = input("What am i supposed to do for you? > ")
     task_history : list[str] = []
     #action_sigs : list[str] = []
     task_no_action : list[int] = []
@@ -168,7 +154,9 @@ def main() -> None:
     task_num = 0
 
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=False)
+
+        browser = playwright.chromium.connect_over_cdp("http://localhost:9222")
+        #browser = playwright.chromium.launch(headless=False)
         context = browser.new_context(viewport={"width": 1280, "height": 800})
         browser_window = BrowserWindow(browser, context)
         curr_page, curr_page_deter_agent = browser_window.create_new_tab()
@@ -192,9 +180,12 @@ def main() -> None:
 
             messages = [{'role':'system', 'content': SYSTEM_PROMPT},
                 {'role':'user', 'content': curr_state}]
-            output =  ollama_client.chat(model=MODEL, messages=messages, format= AgentFormat.model_json_schema(),options={"temperature": 0},)['message']['content']
+            resp =  ollama_client.chat(model=MODEL, messages=messages, format= AgentFormat.model_json_schema(),options={"temperature": 0, "num_ctx": 8192},)['message']['content']
+            print(
+                f"prompt={resp.get('prompt_eval_count')} tok, gen={resp.get('eval_count')} tok, total={resp.get('total_duration', 0) / 1e9:.1f}s"
+            )
 
-            decision = AgentFormat.model_validate_json(output)
+            decision = AgentFormat.model_validate_json(resp)
             # action
             act = decision.next_action
 
@@ -215,35 +206,21 @@ def main() -> None:
                     sig = f"fill:{act.selected_element_id}:{act.fill_text}"
                     label = f"fill [{act.selected_element_id}] '{act.fill_text}'"
                 elif act.action == "goto":
-                    browser_window.goto(curr_page, str(act.url))
-                    sig = f"goto:{act.url}"
-                    label = f"goto {act.url}"
-                elif act.action == "press_enter":
-                    curr_page_deter_agent.press_enter()
-                    sig = "press_enter"
-                    label = "press_enter"
-                elif act.action == "new_tab":
                     curr_page, curr_page_deter_agent = browser_window.create_new_tab()
                     if act.url:
                         browser_window.goto(curr_page, str(act.url))
                     sig = f"new_tab:{act.url or ''}"
                     label = f"new_tab {act.url or ''}".strip()
+                elif act.action == "press_enter":
+                    curr_page_deter_agent.press_enter()
+                    sig = "press_enter"
+                    label = "press_enter"
                 elif act.action == "switch_tab":
                     curr_page, curr_page_deter_agent = browser_window.switch_tab(
                         act.tab_id
                     )
                     sig = f"switch_tab:{act.tab_id}"
                     label = f"switch_tab t{act.tab_id}"
-                elif act.action == "close_tab":
-                    browser_window.close_tab(act.tab_id)
-                    curr_page = browser_window.active_tab
-                    curr_page_deter_agent = (
-                        browser_window.dt_agent[browser_window.tabs.index(curr_page)]
-                        if curr_page
-                        else None
-                    )
-                    sig = f"close_tab:{act.tab_id}"
-                    label = f"close_tab t{act.tab_id}"
                 elif act.action == "done":
                     print(f"\nDONE: {act.summary}")
                     break
@@ -262,6 +239,8 @@ def main() -> None:
 
             #task_history.append(f"{label} -> {outcome}")
             task_history.append(sig)
+            print(sig)
+            print(decision.thought + loop_detection_str)
             task_no_action.append(1 if (action_error or last_diff["nothing_changed"]) else 0)
             task_num += 1
 
