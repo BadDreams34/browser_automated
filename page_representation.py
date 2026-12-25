@@ -669,7 +669,6 @@ if __name__ == "__main__":
         browser = p.chromium.launch(headless=False)
         context = browser.new_context(viewport={"width": 1280, "height": 800})
         page = context.new_page()
-
        # try:
         page.goto("https://www.spotify.com/login", wait_until="domcontentloaded")
         page.wait_for_timeout(1500)
