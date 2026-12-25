@@ -1,9 +1,11 @@
 from collections import Counter
+from playwright.sync_api import Error as PlaywrightError
 
-def snapshot_page(page, page_content=None):
-    """Capture text lines, URL, input values, and ARIA alert/invalid signals."""
+def snapshot_page(page):
+    """Capture text lines, URL, visible input values, and ARIA alert/invalid signals."""
     if page is None or page.is_closed() or page.url in ("", "about:blank"):
         return {"url": "", "lines": [], "values": {}, "alerts": [], "invalid": []}
+
     try:
         raw_text = page.locator("body").inner_text(timeout=5000)
         lines = [line.strip()[:160] for line in raw_text.splitlines() if line.strip()]
@@ -26,7 +28,8 @@ def snapshot_page(page, page_content=None):
                 .filter(Boolean);
 
             const invalid = Array.from(document.querySelectorAll('input, textarea, select'))
-                .filter(el => isVis(el) && el.getAttribute('aria-invalid') === 'true')
+                .filter(isVis)
+                .filter(el => el.getAttribute('aria-invalid') === 'true')
                 .map(el => (
                     el.getAttribute('aria-label') ||
                     el.labels?.[0]?.innerText ||
@@ -36,28 +39,33 @@ def snapshot_page(page, page_content=None):
                     'input'
                 ).trim());
 
-            return { alerts: [...new Set(alerts)], invalid: [...new Set(invalid)] };
+            const values = {};
+            document.querySelectorAll('input, textarea, select').forEach((el, i) => {
+                if (!isVis(el) || el.type === 'password') return;
+                const label = (
+                    el.getAttribute('aria-label') ||
+                    el.name ||
+                    el.placeholder ||
+                    el.tagName.toLowerCase()
+                ).trim();
+                values[`${i}:${label}`] = el.value ?? '';
+            });
+
+            return { alerts: [...new Set(alerts)], invalid: [...new Set(invalid)], values };
         }""")
     except PlaywrightError:
-        signals = {"alerts": [], "invalid": []}
-
-    values = {}
-    if page_content:
-        for el in page_content:
-            if el.get("tag") in ("input", "textarea"):
-                label = el.get("name") or el.get("placeholder") or el["tag"]
-                values[f"{el['id']}:{label}"] = el.get("value", "")
+        signals = {"alerts": [], "invalid": [], "values": {}}
 
     return {
         "url": page.url,
         "lines": lines,
-        "values": values,
+        "values": signals["values"],
         "alerts": signals["alerts"],
         "invalid": signals["invalid"],
     }
 
 
-def _added_items(before_list, after_list):
+def _added_items(before_list: list[str], after_list: list[str]) -> list[str]:
     counts = Counter(before_list)
     added = []
     for item in after_list:
@@ -68,7 +76,7 @@ def _added_items(before_list, after_list):
     return added
 
 
-def diff_snapshots(before, after, max_lines=15):
+def diff_snapshots(before: dict, after: dict, max_lines: int = 15) -> dict:
     url_changed = before["url"].rstrip("/") != after["url"].rstrip("/")
     added_text = _added_items(before["lines"], after["lines"])
     removed_text = _added_items(after["lines"], before["lines"])
@@ -99,3 +107,26 @@ def diff_snapshots(before, after, max_lines=15):
             and not new_invalid
         ),
     }
+
+
+def format_diff(diff: dict | None) -> str:
+    if diff is None:
+        return "(first step)"
+    if diff["nothing_changed"]:
+        return "(no visible change)"
+    parts = []
+    if diff["url_changed"]:
+        parts.append(f"URL: {diff['url_transition']}")
+    if diff["value_changes"]:
+        parts.append("Values: " + "; ".join(diff["value_changes"]))
+    if diff["new_alerts"]:
+        parts.append("Alerts: " + "; ".join(diff["new_alerts"]))
+    if diff["newly_invalid_fields"]:
+        parts.append("Invalid fields: " + "; ".join(diff["newly_invalid_fields"]))
+    if diff["added_text"]:
+        parts.extend(f"+ {line}" for line in diff["added_text"])
+        if diff["more_added_lines"]:
+            parts.append(f"... (+{diff['more_added_lines']} more lines)")
+    if diff["removed_text"]:
+        parts.extend(f"- {line}" for line in diff["removed_text"])
+    return "\n".join(parts)

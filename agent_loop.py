@@ -1,3 +1,4 @@
+import sys
 from collections import Counter
 from pydantic import BaseModel, Field, ValidationError, model_validator, HttpUrl, ConfigDict, TypeAdapter
 from ollama import Client
@@ -5,6 +6,7 @@ from typing import Annotated, Literal, TypeAlias
 from page_representation import PageAgent
 from playwright.sync_api import sync_playwright, Error as PlaywrightError
 from prompts_agent import SYSTEM_PROMPT
+from snapshot import snapshot_page, diff_snapshots, format_diff
 
 # I need to involve one react thing right now basically :
 # i will give the agent stuff and it will provide a structured output
@@ -150,51 +152,135 @@ class AgentFormat(BaseModel):
     )
     next_action: NextAction
 
-# Tasks State
-task_history = []
-task_no_action = []
-main_query = input("What am i supposed to do for you?")
-loop_detection_str = ''
-response_hallucination = 0
-HALLUCINATION_LIMIT = 4
-task_num = 0
-
-#TO DO : CONTINUE THE REST OF THE CODE FROM HERE
 
 # in loop detection if either nothing in the page is really changing like the page state THATS an error
 # If the action proposed is already being proposed twice in last 4 calls THATS A LOOP
 
 
-with sync_playwright() as playwright:
-    browser = playwright.chromium.launch(headless=False)
-    context = browser.new_context(viewport={"width": 1280, "height": 800})
-    browser_window = BrowserWindow(browser, context)
-    curr_page, curr_page_deter_agent = browser_window.create_new_tab()
-    messages = [{'role':'system', 'content': SYSTEM_PROMPT},
-        {'role':'user', 'content': CURR_STATE}]
-    output =  ollama_client.chat(model=MODEL, messages=messages, format= AgentFormat.model_json_schema(),options={"temperature": 0},)['message']['content']
+def main() -> None:
+    main_query = input("What am i supposed to do for you?")
+    task_history : list[str] = []
+    #action_sigs : list[str] = []
+    task_no_action : list[int] = []
+    loop_detection_str : str = ''
+    last_diff : None | dict = None
+    response_hallucination = 0
+    task_num = 0
 
-    decision = AgentFormat.model_validate_json(output)
-    page_snapshot_before_action = 'foo'
-    # action
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=False)
+        context = browser.new_context(viewport={"width": 1280, "height": 800})
+        browser_window = BrowserWindow(browser, context)
+        curr_page, curr_page_deter_agent = browser_window.create_new_tab()
 
+        while True:
+            if curr_page is None or curr_page_deter_agent is None:
+                curr_page, curr_page_deter_agent = browser_window.create_new_tab()
+            page_tree = curr_page_deter_agent.observe(viewport_only=False)
+            before_snap = snapshot_page(curr_page)
+            history_block = (
+                "\n".join(f"- {h}" for h in task_history[-8:]) or "(none yet)"
+            )
+            curr_state = (
+                f"Main Task: {main_query}\n\n"
+                f"Tabs:\n{browser_window.tab_representation}\n\n"
+                f"Task History (last 8):\n{history_block}\n\n"
+                f"Snapshot Diff:\n{format_diff(last_diff)}\n\n"
+                f"Loop Status:\n{loop_detection_str or 'ok'}\n\n"
+                f"DOM Elements:\n{page_tree}"
+            )
 
-    task_history.append(output)
-    task_num += 1
-    page_snapshot_after_action = 'bar'
-    if page_snapshot_after_action == page_snapshot_before_action: #idk but make something which tells nothing changed
-        task_no_action.append(1)
-    else:
-        task_no_action.append(0)
+            messages = [{'role':'system', 'content': SYSTEM_PROMPT},
+                {'role':'user', 'content': curr_state}]
+            output =  ollama_client.chat(model=MODEL, messages=messages, format= AgentFormat.model_json_schema(),options={"temperature": 0},)['message']['content']
 
-    freq_map =  Counter(task_history[-4:])
-    if task_num >= 4 and sum(task_no_action[task_num-4:task_num]) == 4:
-        loop_detection_str = "No action is being performed since the last 4 action being proposed replan"
-    elif freq_map:
-        most_repititing_task = max(freq_map, key=freq_map.get)
-        if freq_map[most_repititing_task] >= 2:
-            loop_detection_str = "Model is producing the same desired Output since the past 4 prompts. Consider The metadata and replan"
-        else:
-            loop_detection_str = ''
-    else:
-        loop_detection_str = ''
+            decision = AgentFormat.model_validate_json(output)
+            # action
+            act = decision.next_action
+
+            sig = ''
+            label = ''
+            action_error = ''
+            try:
+                if act.action == "click":
+                    curr_page_deter_agent.click(act.selected_element_id)
+                    sig = f"click:{act.selected_element_id}"
+                    label = f"click [{act.selected_element_id}]"
+                elif act.action == "fill":
+                    curr_page_deter_agent.fill(
+                        act.selected_element_id,
+                        act.fill_text,
+                        press_enter=act.press_enter,
+                    )
+                    sig = f"fill:{act.selected_element_id}:{act.fill_text}"
+                    label = f"fill [{act.selected_element_id}] '{act.fill_text}'"
+                elif act.action == "goto":
+                    browser_window.goto(curr_page, str(act.url))
+                    sig = f"goto:{act.url}"
+                    label = f"goto {act.url}"
+                elif act.action == "press_enter":
+                    curr_page_deter_agent.press_enter()
+                    sig = "press_enter"
+                    label = "press_enter"
+                elif act.action == "new_tab":
+                    curr_page, curr_page_deter_agent = browser_window.create_new_tab()
+                    if act.url:
+                        browser_window.goto(curr_page, str(act.url))
+                    sig = f"new_tab:{act.url or ''}"
+                    label = f"new_tab {act.url or ''}".strip()
+                elif act.action == "switch_tab":
+                    curr_page, curr_page_deter_agent = browser_window.switch_tab(
+                        act.tab_id
+                    )
+                    sig = f"switch_tab:{act.tab_id}"
+                    label = f"switch_tab t{act.tab_id}"
+                elif act.action == "close_tab":
+                    browser_window.close_tab(act.tab_id)
+                    curr_page = browser_window.active_tab
+                    curr_page_deter_agent = (
+                        browser_window.dt_agent[browser_window.tabs.index(curr_page)]
+                        if curr_page
+                        else None
+                    )
+                    sig = f"close_tab:{act.tab_id}"
+                    label = f"close_tab t{act.tab_id}"
+                elif act.action == "done":
+                    print(f"\nDONE: {act.summary}")
+                    break
+            except (ValueError, IndexError, PlaywrightError) as exc:
+                action_error = str(exc)
+                # TODO handling should be detereministic instead of feeding to task_history
+            if curr_page is not None and not curr_page.is_closed():
+                try:
+                    curr_page.wait_for_timeout(1200)
+                except PlaywrightError:
+                    pass
+
+            after_snap = snapshot_page(curr_page)
+            last_diff = diff_snapshots(before_snap, after_snap)
+#            outcome = f"ERROR: {action_error}" if action_error else ("no change" if last_diff["nothing_changed"] else "changed")
+
+            #task_history.append(f"{label} -> {outcome}")
+            task_history.append(sig)
+            task_no_action.append(1 if (action_error or last_diff["nothing_changed"]) else 0)
+            task_num += 1
+
+            freq_map =  Counter(task_history[-4:])
+            if task_num >= 4 and sum(task_no_action[-4:]) == 4:
+                loop_detection_str = (
+                    "No visible change in the last 4 actions. Replan and try a different approach."
+                )
+            elif freq_map:
+                most_repeating_task = max(freq_map, key=freq_map.get)
+                if freq_map[most_repeating_task] >= 2:
+                    loop_detection_str = (
+                        f"Action '{most_repeating_task}' was repeated {freq_map[most_repeating_task]}times in the last 4 steps. "
+                        "Do not repeat it—replan."
+                    )
+                else:
+                    loop_detection_str = ''
+            else:
+                loop_detection_str = ''
+
+if __name__ == "__main__":
+    main()
