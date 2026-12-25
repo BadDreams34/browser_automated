@@ -4,7 +4,7 @@ from ollama import Client
 from typing import Annotated, Literal, TypeAlias
 from page_representation import PageAgent
 from playwright.sync_api import sync_playwright, Error as PlaywrightError
-from prompts_agent import SYSTEM_PROMPT
+from prompts_agent import SYSTEM_PROMPT,DONE_CHECK_PROMPT
 from snapshot import snapshot_page, diff_snapshots, format_diff, pause_if_blocked
 
 
@@ -13,7 +13,7 @@ ollama_client = Client(
     host='http://localhost:11434',
 )
 
-MODEL = 'qwen3.5:9b' # download a model in ollama and provide the name of the model here
+MODEL = 'qwen3:30b' # download a model in ollama and provide the name of the model here
 
 #Tabs Management
 class BrowserWindow:
@@ -139,6 +139,22 @@ class AgentFormat(BaseModel):
     )
     next_action: NextAction
 
+class DoneCheck(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    is_complete: bool = Field(
+        description=(
+            "True ONLY if every part of the Main Task is visibly complete on screen "
+            "(or already fully answered in Saved Memory). False if any step remains."
+        )
+    )
+    reason: str = Field(
+        description=(
+            "Brief explanation of what proves completion, OR exactly what step is still missing."
+        )
+    )
+
+
 def main() -> None:
     main_query = input("What am i supposed to do for you? > ")
     task_history : list[str] = []
@@ -180,8 +196,9 @@ def main() -> None:
 
             messages = [{'role':'system', 'content': SYSTEM_PROMPT},
                 {'role':'user', 'content': curr_state}]
-            resp =  ollama_client.chat(model=MODEL, messages=messages, format= AgentFormat.model_json_schema(),options={"temperature": 0, "num_ctx": 8192},)['message']['content']
+            resp =  ollama_client.chat(model=MODEL, messages=messages, format= AgentFormat.model_json_schema(),options={"temperature": 0, "num_ctx": 16384},)['message']['content']
 
+            task_num += 1
             try:
                 decision = AgentFormat.model_validate_json(resp)
             except ValidationError as e:
@@ -229,8 +246,34 @@ def main() -> None:
                     sig += f"switch_tab:{act.tab_id}"
                     label = f"switch_tab t{act.tab_id}"
                 elif act.action == "done":
-                    print(f"\nDONE: {act.summary}")
-                    break
+                    # recheck with another llm call if it is actually done?
+                    check_state = (
+                        f"Main Task: {main_query}\n\n"
+                        f"Agent's Claimed Summary: {act.summary}\n\n"
+                        f"Tabs:\n{browser_window.tab_representation}\n\n"
+                        f"Saved Memory:\n{memory_block}\n\n"
+                        f"Task History (last 8):\n{history_block}\n\n"
+                        f"DOM Elements:\n{page_tree}"
+                    )
+                    check_messages = [
+                        {"role": "system", "content": DONE_CHECK_PROMPT},
+                        {"role": "user", "content": check_state},
+                    ]
+                    check_raw = ollama_client.chat(
+                        model=MODEL,
+                        messages=check_messages,
+                        format=DoneCheck.model_json_schema(),
+                        options={"temperature": 0, "num_ctx": 16384},
+                    )["message"]["content"]
+                    verdict = DoneCheck.model_validate_json(check_raw)
+                    if verdict.is_complete:
+                        print(f"\nDONE (verified): {act.summary}")
+                        break
+                    print(f"[DONE REJECTED] {verdict.reason}")
+                    error = f"You called 'done' too early. Verifier feedback: {verdict.reason}"
+                    sig += "done:rejected"
+                    label = f"done (rejected: {verdict.reason})"
+
             except (ValueError, IndexError, PlaywrightError) as exc:
                 action_error = str(exc)
             if curr_page is not None and not curr_page.is_closed():
@@ -253,7 +296,6 @@ def main() -> None:
             main_task_history.append(f"{label} -> {outcome}")
             task_history.append(sig)
             print(sig)
-            task_num += 1
 
             freq_map =  Counter(task_history[-4:])
             if task_num >= 4 and sum(task_no_action[-4:]) == 4:

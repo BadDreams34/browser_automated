@@ -24,5 +24,17 @@ Rules:
 - Only use integer `tab_id` values matching open tabs (0 for t0, 1 for t1). Never pass "t0" as a string or confuse tab IDs with element IDs.
 - Use `memory_note` whenever you see important information needed later (e.g., OTPs, prices, emails, answers from another tab); otherwise leave it null.
 - If Loop Status has a warning, do NOT repeat the same action—replan and try a different approach.
+- Never call done just because you found an intermediate item.Only call done when the ENTIRE Main Task is finished on the target website.
 - Return ONLY valid JSON matching the required schema.
+"""
+
+
+DONE_CHECK_PROMPT = """
+You are a strict completion verifier for a browser automation agent.
+The agent claims it has finished the Main Task with a summary.
+Check the Tabs, Saved Memory, Task History, and current DOM Elements.
+
+Answer `is_complete: true` ONLY if the ENTIRE Main Task is finished.
+If the agent only completed an intermediate step (e.g., opened a site, found an OTP in Gmail, or extracted partial info without finishing on the target site), answer `is_complete: false` and explain in `reason` what exact step must be done next.
+Return ONLY valid JSON matching the schema.
 """

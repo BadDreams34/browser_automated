@@ -89,22 +89,6 @@ def snapshot_page(page):
                 blockers.push('human_verification');
             }
 
-            // 3. Password wall
-            if (Array.from(document.querySelectorAll('input[type="password"]')).some(isVis)) {
-                blockers.push('password_input');
-            }
-
-            // 4. OTP / 2FA prompts
-            const otpRegex = /\b(otp|2fa|two[- ]factor|verification code|one[- ]time|authenticator)\b/i;
-            const hasOtpInput = Array.from(document.querySelectorAll('input')).some(el => {
-                if (!isVis(el)) return false;
-                if (el.autocomplete === 'one-time-code') return true;
-                const meta = `${el.name} ${el.id} ${el.placeholder} ${el.getAttribute('aria-label') || ''}`;
-                return otpRegex.test(meta);
-            });
-            if (hasOtpInput) {
-                blockers.push('otp_or_2fa');
-            }
 
             return {
                 alerts: [...new Set(alerts)],
