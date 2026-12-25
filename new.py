@@ -11,9 +11,12 @@ from collections import Counter
 from snapshot import snapshot_page, diff_snapshots
 query = input("What should i do > ")
 
+# llm client listening to port 11434
 client = Client(
     host='http://localhost:11434',
 )
+
+
 
 MODEL = 'llama3.1:8b' # download a model in ollama and provide the name of the model here 
 curr_page_url = ''
@@ -453,7 +456,7 @@ def extract_elements(page):
         results.forEach(item => {
             const el = document.querySelector(
                 `[data_agent_id="${item.id}"]`
-            );
+           );
 
             const parentInteractive = el?.parentElement?.closest(
                 '[data_agent_id]'
